@@ -2,6 +2,7 @@
 
 import json
 import shutil
+import signal
 from contextlib import suppress
 import subprocess
 import sys
@@ -70,36 +71,34 @@ def _wait_for_homeassistant_ready(port: int = 8123) -> None:
         time.sleep(0.5)
 
 
-def _append_runtime_config(
+def _add_runtime_config(
     config_dir: Path, *, port: int | None, frontend_dev_repo: str | None
 ) -> None:
-    """Append runtime-only configuration to configuration.yaml."""
-    config_lines: list[str] = []
-
-    if port is not None:
-        config_lines.extend(["http:", f"  server_port: {port}"])
+    """Add the settings from the command line to configuration.yaml."""
+    config_yaml = config_dir / "configuration.yaml"
+    config = config_yaml.read_text()
 
     if frontend_dev_repo is not None:
-        config_lines.extend(
-            [
-                "frontend:",
-                f"  development_repo: {json.dumps(frontend_dev_repo)}",
-            ]
+        # The default configuration has a frontend section, and a second one would
+        # replace it.
+        config = config.replace(
+            "\nfrontend:\n",
+            f"\nfrontend:\n  development_repo: {json.dumps(frontend_dev_repo)}\n",
         )
 
-    if not config_lines:
-        return
+    if port is not None:
+        config += f"\nhttp:\n  server_port: {port}\n"
 
-    config_yaml = config_dir / "configuration.yaml"
-    with config_yaml.open("a") as f:
-        f.write("\n")
-        f.write("\n".join(config_lines))
-        f.write("\n")
+    config_yaml.write_text(config)
 
 
 def main() -> int:
     """Run empty-hass."""
     args = sys.argv[1:]
+
+    if "--print-access-token" in args:
+        print(LONG_LIVED_ACCESS_TOKEN)
+        return 0
 
     # Handle --help to show credentials
     if "--help" in args or "-h" in args:
@@ -115,6 +114,7 @@ def main() -> int:
         print(f"  {LONG_LIVED_ACCESS_TOKEN}")
         print()
         print("Options:")
+        print("  --print-access-token  Print the long-lived access token and exit")
         print("  --port PORT  Run Home Assistant on a custom port")
         print(
             "  --frontend-dev-repo PATH  Set frontend.development_repo in"
@@ -137,7 +137,7 @@ def main() -> int:
             )
             return 1
 
-    # Parse --port argument
+    # Parse our own arguments
     port: int | None = None
     frontend_dev_repo: str | None = None
     filtered_args = []
@@ -160,6 +160,10 @@ def main() -> int:
             i += 1
     args = filtered_args
 
+    # Exit through the cleanup below, which stops Home Assistant and removes the
+    # temporary directory. By default SIGTERM ends this process without cleanup.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(128 + signal.SIGTERM))
+
     # Create temporary directory
     with tempfile.TemporaryDirectory(prefix="empty-hass-") as temp_dir:
         temp_path = Path(temp_dir)
@@ -167,9 +171,7 @@ def main() -> int:
         print(f"Setting up configuration in {temp_path}...")
         prepare_config_dir(temp_path)
 
-        _append_runtime_config(
-            temp_path, port=port, frontend_dev_repo=frontend_dev_repo
-        )
+        _add_runtime_config(temp_path, port=port, frontend_dev_repo=frontend_dev_repo)
 
         print("Starting Home Assistant...")
 
