@@ -1,91 +1,81 @@
 """Tests for empty-hass."""
 
-import logging
+import json
+import os
+import socket
 import subprocess
 import sys
 import time
+from contextlib import contextmanager
+from pathlib import Path
 from urllib.error import URLError
 from urllib.request import Request, urlopen
 
 import pytest
 
-from empty_hass import (
-    LONG_LIVED_ACCESS_TOKEN,
-    PASSWORD,
-    USERNAME,
-    prepare_config_dir,
-)
-
-logging.basicConfig(level=logging.DEBUG)
-logger = logging.getLogger(__name__)
-
-HA_PORT = 8123
+from empty_hass import LONG_LIVED_ACCESS_TOKEN, PASSWORD, USERNAME
 
 
-def wait_for_homeassistant(port: int = HA_PORT, timeout: int = 120) -> bool:
-    """Wait for Home Assistant to be ready, return True if ready, False if timeout."""
-    url = f"http://localhost:{port}/api/"
-    start_time = time.time()
-
-    while time.time() - start_time < timeout:
-        try:
-            req = Request(
-                url,
-                headers={"Authorization": f"Bearer {LONG_LIVED_ACCESS_TOKEN}"},
-            )
-            with urlopen(req, timeout=5) as response:
-                if response.status == 200:
-                    logger.debug("Home Assistant is ready")
-                    return True
-        except (URLError, TimeoutError, OSError) as e:
-            logger.debug("Waiting for Home Assistant: %s", e)
-        time.sleep(0.5)
-
-    return False
-
-
-@pytest.fixture(scope="session")
-def running_homeassistant(tmp_path_factory):
-    """Start Home Assistant with the overlay config for the test session."""
-    config_dir = tmp_path_factory.mktemp("empty-hass-test")
-
-    prepare_config_dir(config_dir)
-
-    # Start Home Assistant
-    proc = subprocess.Popen(
-        [sys.executable, "-m", "homeassistant", "-c", str(config_dir)],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
+def api_get(port: int, path: str):
+    """Send an authenticated GET request."""
+    return urlopen(
+        Request(
+            f"http://localhost:{port}{path}",
+            headers={"Authorization": f"Bearer {LONG_LIVED_ACCESS_TOKEN}"},
+        ),
+        timeout=10,
     )
 
-    # Wait for Home Assistant to be ready
-    if not wait_for_homeassistant():
+
+@contextmanager
+def run_empty_hass(temp_dir: Path):
+    """Run empty-hass on a free port and yield the process and port when ready."""
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+
+    proc = subprocess.Popen(
+        [sys.executable, "-m", "empty_hass", "--port", str(port)],
+        env={**os.environ, "TMPDIR": str(temp_dir)},
+    )
+    try:
+        deadline = time.monotonic() + 120
+        while True:
+            assert proc.poll() is None, "empty-hass stopped during startup"
+            assert time.monotonic() < deadline, "Home Assistant did not start in time"
+            try:
+                with api_get(port, "/api/config") as response:
+                    if json.load(response)["state"] == "RUNNING":
+                        break
+            except (URLError, OSError):
+                pass
+            time.sleep(0.5)
+        yield proc, port
+    finally:
         proc.terminate()
-        proc.wait(timeout=10)
-        pytest.fail("Home Assistant did not start in time")
+        proc.wait(timeout=30)
 
-    yield config_dir
 
-    proc.terminate()
-    proc.wait(timeout=10)
+@pytest.fixture(scope="module")
+def running_homeassistant(tmp_path_factory):
+    """Run empty-hass for the tests in this module."""
+    temp_dir = tmp_path_factory.mktemp("empty-hass-test")
+    with run_empty_hass(temp_dir) as (_, port):
+        (config_dir,) = temp_dir.glob("empty-hass-*")
+        yield port, config_dir
 
 
 def test_index_not_redirected_to_onboarding(running_homeassistant):
     """Test that accessing / does not redirect to /onboarding.html."""
-    req = Request(
-        f"http://localhost:{HA_PORT}/",
-        headers={"Authorization": f"Bearer {LONG_LIVED_ACCESS_TOKEN}"},
-    )
-
-    with urlopen(req, timeout=10) as response:
-        # Should get 200, not 302 redirect to /onboarding.html
+    port, _ = running_homeassistant
+    with api_get(port, "/") as response:
         assert response.status == 200
-        # Also verify we didn't get redirected by checking the URL
-        assert response.url == f"http://localhost:{HA_PORT}/"
+        assert response.url == f"http://localhost:{port}/"
 
 
 def test_auth_validate_credentials(running_homeassistant):
     """Test that the test user credentials are valid."""
+    _, config_dir = running_homeassistant
     result = subprocess.run(
         [
             sys.executable,
@@ -94,7 +84,7 @@ def test_auth_validate_credentials(running_homeassistant):
             "--script",
             "auth",
             "-c",
-            str(running_homeassistant),
+            str(config_dir),
             "validate",
             USERNAME,
             PASSWORD,
@@ -107,3 +97,13 @@ def test_auth_validate_credentials(running_homeassistant):
     assert "Auth valid" in result.stdout, (
         f"Auth validation failed: {result.stdout} {result.stderr}"
     )
+
+
+def test_terminate_stops_homeassistant(tmp_path):
+    """Test that SIGTERM stops Home Assistant and removes its configuration."""
+    with run_empty_hass(tmp_path) as (proc, port):
+        proc.terminate()
+        proc.wait(timeout=30)
+        with pytest.raises(URLError):
+            api_get(port, "/api/config")
+        assert not list(tmp_path.glob("empty-hass-*"))
