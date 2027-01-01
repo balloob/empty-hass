@@ -14,6 +14,16 @@ This will:
 3. Apply a pre-onboarded configuration overlay (skips the onboarding wizard)
 4. Start Home Assistant
 
+Stop it with Ctrl+C or `kill`. This removes the temporary configuration directory.
+
+Use `--port` to run on another port than 8123:
+
+```bash
+uvx --from git+https://github.com/balloob/empty-hass empty-hass --port 8124
+```
+
+Home Assistant requires Python 3.14. uv downloads it if needed.
+
 **Login:** username `test`, password `test`
 
 **Long lived access token:**
