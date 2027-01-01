@@ -31,3 +31,9 @@ Home Assistant requires Python 3.14. uv downloads it if needed.
 ```
 eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiIyZWZkZGJjZmY0MzQ0NGRlYmUyMDhkNDUyM2RlNTIwMSIsImlhdCI6MTc2OTI4MjkyNiwiZXhwIjoyMDg0NjQyOTI2fQ.ZYSmLdcv5EfGCXrwO2Nd6bxHrxxU-7ieuE0ySwurU9A
 ```
+
+Print it directly from the CLI:
+
+```bash
+uvx --from git+https://github.com/balloob/empty-hass empty-hass --print-access-token
+```

@@ -13,7 +13,12 @@ from urllib.request import Request, urlopen
 
 import pytest
 
-from empty_hass import LONG_LIVED_ACCESS_TOKEN, PASSWORD, USERNAME
+from empty_hass import (
+    LONG_LIVED_ACCESS_TOKEN,
+    PASSWORD,
+    USERNAME,
+    main,
+)
 
 
 def api_get(port: int, path: str):
@@ -107,3 +112,11 @@ def test_terminate_stops_homeassistant(tmp_path):
         with pytest.raises(URLError):
             api_get(port, "/api/config")
         assert not list(tmp_path.glob("empty-hass-*"))
+
+
+def test_main_prints_access_token(monkeypatch, capsys):
+    """Test that the CLI can print the long-lived access token."""
+    monkeypatch.setattr(sys, "argv", ["empty-hass", "--print-access-token"])
+
+    assert main() == 0
+    assert capsys.readouterr().out == f"{LONG_LIVED_ACCESS_TOKEN}\n"
