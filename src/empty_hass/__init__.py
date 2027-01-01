@@ -2,6 +2,7 @@
 
 import json
 import shutil
+import signal
 from contextlib import suppress
 import subprocess
 import sys
@@ -121,6 +122,10 @@ def main() -> int:
             filtered_args.append(args[i])
             i += 1
     args = filtered_args
+
+    # Exit through the cleanup below, which stops Home Assistant and removes the
+    # temporary directory. By default SIGTERM ends this process without cleanup.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(128 + signal.SIGTERM))
 
     # Create temporary directory
     with tempfile.TemporaryDirectory(prefix="empty-hass-") as temp_dir:
