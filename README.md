@@ -37,3 +37,13 @@ Print it directly from the CLI:
 ```bash
 uvx --from git+https://github.com/balloob/empty-hass empty-hass --print-access-token
 ```
+
+## Frontend development
+
+Point Home Assistant at a local frontend checkout by setting
+`frontend.development_repo` in the generated `configuration.yaml`:
+
+```bash
+uvx --from git+https://github.com/balloob/empty-hass empty-hass \
+  --frontend-dev-repo /path/to/frontend
+```

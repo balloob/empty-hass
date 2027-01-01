@@ -71,6 +71,27 @@ def _wait_for_homeassistant_ready(port: int = 8123) -> None:
         time.sleep(0.5)
 
 
+def _add_runtime_config(
+    config_dir: Path, *, port: int | None, frontend_dev_repo: str | None
+) -> None:
+    """Add the settings from the command line to configuration.yaml."""
+    config_yaml = config_dir / "configuration.yaml"
+    config = config_yaml.read_text()
+
+    if frontend_dev_repo is not None:
+        # The default configuration has a frontend section, and a second one would
+        # replace it.
+        config = config.replace(
+            "\nfrontend:\n",
+            f"\nfrontend:\n  development_repo: {json.dumps(frontend_dev_repo)}\n",
+        )
+
+    if port is not None:
+        config += f"\nhttp:\n  server_port: {port}\n"
+
+    config_yaml.write_text(config)
+
+
 def main() -> int:
     """Run empty-hass."""
     args = sys.argv[1:]
@@ -95,6 +116,10 @@ def main() -> int:
         print("Options:")
         print("  --print-access-token  Print the long-lived access token and exit")
         print("  --port PORT  Run Home Assistant on a custom port")
+        print(
+            "  --frontend-dev-repo PATH  Set frontend.development_repo in"
+            " configuration.yaml"
+        )
         print()
         print("All other arguments are passed through to Home Assistant.")
         print("Run 'hass --help' for Home Assistant options.")
@@ -112,8 +137,9 @@ def main() -> int:
             )
             return 1
 
-    # Parse --port argument
+    # Parse our own arguments
     port: int | None = None
+    frontend_dev_repo: str | None = None
     filtered_args = []
     i = 0
     while i < len(args):
@@ -122,6 +148,12 @@ def main() -> int:
             i += 2
         elif args[i].startswith("--port="):
             port = int(args[i].split("=", 1)[1])
+            i += 1
+        elif args[i] == "--frontend-dev-repo" and i + 1 < len(args):
+            frontend_dev_repo = args[i + 1]
+            i += 2
+        elif args[i].startswith("--frontend-dev-repo="):
+            frontend_dev_repo = args[i].split("=", 1)[1]
             i += 1
         else:
             filtered_args.append(args[i])
@@ -139,11 +171,7 @@ def main() -> int:
         print(f"Setting up configuration in {temp_path}...")
         prepare_config_dir(temp_path)
 
-        # Configure custom port if specified
-        if port is not None:
-            config_yaml = temp_path / "configuration.yaml"
-            with config_yaml.open("a") as f:
-                f.write(f"\nhttp:\n  server_port: {port}\n")
+        _add_runtime_config(temp_path, port=port, frontend_dev_repo=frontend_dev_repo)
 
         print("Starting Home Assistant...")
 

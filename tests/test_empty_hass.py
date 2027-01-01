@@ -8,6 +8,7 @@ import sys
 import time
 from contextlib import contextmanager
 from pathlib import Path
+from types import SimpleNamespace
 from urllib.error import URLError
 from urllib.request import Request, urlopen
 
@@ -120,3 +121,92 @@ def test_main_prints_access_token(monkeypatch, capsys):
 
     assert main() == 0
     assert capsys.readouterr().out == f"{LONG_LIVED_ACCESS_TOKEN}\n"
+
+
+class _TemporaryDirectoryStub:
+    """Minimal TemporaryDirectory replacement for unit tests."""
+
+    def __init__(self, path):
+        """Store the target path."""
+        self._path = path
+
+    def __enter__(self):
+        """Return the configured path."""
+        return str(self._path)
+
+    def __exit__(self, exc_type, exc, tb):
+        """Leave the directory in place for assertions."""
+        return False
+
+
+class _ThreadStub:
+    """Minimal thread replacement for unit tests."""
+
+    def __init__(self, *args, **kwargs):
+        """Accept the threading.Thread signature."""
+
+    def start(self):
+        """Skip starting background work in unit tests."""
+
+
+def test_main_adds_frontend_repo_to_configuration(tmp_path, monkeypatch):
+    """Test that the frontend dev repo flag updates configuration.yaml."""
+    frontend_repo = "/Users/paulus/dev/hass/frontend"
+    captured = {}
+
+    def fake_run(cmd):
+        captured["cmd"] = cmd
+        return SimpleNamespace(returncode=0)
+
+    monkeypatch.setattr(
+        "empty_hass.tempfile.TemporaryDirectory",
+        lambda prefix="empty-hass-": _TemporaryDirectoryStub(tmp_path),
+    )
+    monkeypatch.setattr("empty_hass.threading.Thread", _ThreadStub)
+    monkeypatch.setattr("empty_hass.subprocess.run", fake_run)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["empty-hass", "--frontend-dev-repo", frontend_repo, "--debug"],
+    )
+
+    assert main() == 0
+    assert captured["cmd"] == [
+        sys.executable,
+        "-m",
+        "homeassistant",
+        "--config",
+        str(tmp_path),
+        "--debug",
+    ]
+    config = (tmp_path / "configuration.yaml").read_text()
+    assert f'\nfrontend:\n  development_repo: "{frontend_repo}"\n  themes:' in config
+    assert config.count("\nfrontend:") == 1
+
+
+def test_main_adds_port_and_frontend_repo_to_configuration(tmp_path, monkeypatch):
+    """Test that runtime options are added together to configuration.yaml."""
+    frontend_repo = "/tmp/frontend repo"
+
+    monkeypatch.setattr(
+        "empty_hass.tempfile.TemporaryDirectory",
+        lambda prefix="empty-hass-": _TemporaryDirectoryStub(tmp_path),
+    )
+    monkeypatch.setattr("empty_hass.threading.Thread", _ThreadStub)
+    monkeypatch.setattr(
+        "empty_hass.subprocess.run", lambda cmd: SimpleNamespace(returncode=0)
+    )
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "empty-hass",
+            "--port=1234",
+            f"--frontend-dev-repo={frontend_repo}",
+        ],
+    )
+
+    assert main() == 0
+    config = (tmp_path / "configuration.yaml").read_text()
+    assert f'\nfrontend:\n  development_repo: "{frontend_repo}"\n' in config
+    assert config.endswith("\nhttp:\n  server_port: 1234\n")
